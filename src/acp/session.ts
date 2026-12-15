@@ -50,6 +50,7 @@ export type ActiveAcpTurnController = {
   suspendedCalls: Map<string, IncomingPiToolCall>;
   toolRounds: number;
   lastContextUsed?: number;
+  settledPromise?: Promise<void>;
   cancel: (reason?: string) => void;
   attachSink: (sink: ActiveAcpTurnSink) => void;
   detachSink: () => void;
@@ -225,6 +226,7 @@ export class AcpSessionManager {
   private tierName?: string;
   private syncedUserTurns = 0;
   private lastKnownContextUsed: number | undefined;
+  private pendingCancellation: Promise<void> | undefined;
   private activeTurnAbortSignal?: AbortSignal;
   private activeTurn?: ActiveAcpTurnController;
   private unsubscribeUpdates?: () => void;
@@ -270,6 +272,16 @@ export class AcpSessionManager {
     const turn = this.activeTurn;
     this.activeTurn = undefined;
     if (turn) {
+      if (turn.settledPromise) {
+        const p: Promise<void> = turn.settledPromise
+          .catch(() => {})
+          .finally(() => {
+            if (this.pendingCancellation === p) {
+              this.pendingCancellation = undefined;
+            }
+          });
+        this.pendingCancellation = p;
+      }
       turn.cancel(reason);
     }
     this.mcpBridge.rejectAllPending(new Error(reason || "Antigravity ACP turn cancelled"));
@@ -281,6 +293,16 @@ export class AcpSessionManager {
 
   setLastContextUsed(used: number | undefined): void {
     this.lastKnownContextUsed = used;
+  async waitForCancellation(timeoutMs = 4_000): Promise<void> {
+    const pending = this.pendingCancellation;
+    if (!pending) return;
+    await Promise.race([
+      pending,
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
   }
 
   get isAutoApprove(): boolean {
@@ -514,6 +536,7 @@ export class AcpSessionManager {
 
   async resetSession(): Promise<void> {
     this.cancelActiveTurn("Antigravity ACP session reset");
+    await this.waitForCancellation(2_000);
     const oldSessionId = this.sessionId;
     this.sessionId = undefined;
     this.sessionCwd = undefined;

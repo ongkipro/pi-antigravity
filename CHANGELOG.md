@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - **ACP context usage reporting:** Handle `usage_update` frames and normalize cumulative multi-round `session/prompt` token totals (including built-in tool rounds) to live context occupancy while preserving raw per-turn cost calculation (#178).
+- **ACP mid-turn steering and cancellation race:** Resume suspended Pi MCP tool calls even when steered `user` messages follow `toolResult` (delivering the steering text in the tool response instead of cancelling the active turn), await `session/cancel` settlement with bounded retry on transient cancellation errors, and forward all consecutive trailing `user` messages on fresh turns (#175).
 
 ## [0.17.0] - 2026-12-11
 
