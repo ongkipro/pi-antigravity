@@ -44,7 +44,7 @@ const MAX_HANDOFF_CHARS = 48_000;
 const MAX_HANDOFF_MSG_CHARS = 24_000;
 const TOOL_BATCH_COALESCE_MS = 35;
 
-function extractPiTools(context: Context): Tool[] {
+export function extractPiTools(context: Context): Tool[] {
   const getCurrentTools = (piAi as { getCurrentTools?: (messages: unknown) => Tool[] })
     .getCurrentTools;
   if (typeof getCurrentTools === "function") {
@@ -334,6 +334,7 @@ export function streamAntigravityAcp(
     resumeSessionId?: string;
     resumeFirstMessageKey?: string;
     compactedSinceLastSession?: boolean;
+    forceFreshSession?: boolean;
     cwd?: string;
   },
 ): AssistantMessageEventStream {
@@ -658,6 +659,7 @@ export function streamAntigravityAcp(
 
       // If history shrank, branched, or was rewritten by compaction, reset the ACP session.
       const historyRewritten =
+        Boolean(extra?.forceFreshSession) ||
         Boolean(extra?.compactedSinceLastSession) ||
         resumeMismatch ||
         (manager.syncedTurnCount > 0 && userTurnCount <= manager.syncedTurnCount) ||
@@ -677,7 +679,7 @@ export function streamAntigravityAcp(
       const piTools = extractPiTools(context);
       const ensured = await manager.ensureSession({
         cwd: extra?.cwd,
-        resumeSessionId: historyRewritten ? undefined : extra?.resumeSessionId,
+        resumeSessionId: (historyRewritten || extra?.forceFreshSession) ? undefined : extra?.resumeSessionId,
         firstMessageKey: currentFirstMessageKey,
         piTools,
         signal: options?.signal,
@@ -741,8 +743,8 @@ export function streamAntigravityAcp(
           batchTimer = undefined;
         }
         unsubUpdates();
-        manager.mcpBridge.setToolCallHandler(undefined);
         if (manager.getActiveTurn() === controller) {
+          manager.mcpBridge.setToolCallHandler(undefined);
           manager.setActiveTurn(undefined);
         }
       };

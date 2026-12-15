@@ -24,6 +24,7 @@ import {
   discoverAcpModels,
   executeAcpSearch,
   executeSafeWebFetch,
+  extractPiTools,
   fetchAcpUsage,
   formatAcpModelsList,
   generateAcpImage,
@@ -157,6 +158,10 @@ function registerCompatApiProvider(streamHandler: StreamHandler): void {
 
 export default function (pi: ExtensionAPI): void {
   const acpManager = new AcpSessionManager();
+  const helperAcpManager = new AcpSessionManager({ enablePiToolsBridge: false });
+  let helperBusy = false;
+  let sessionLifecycleActive = false;
+  let inMainTurn = false;
   let persistedAcpSession: PersistedAcpSession | undefined;
   let resumeSuppressed = false;
 
@@ -174,7 +179,59 @@ export default function (pi: ExtensionAPI): void {
     }
   });
 
+  const isOutOfBandHelperCall = (context: Context): boolean => {
+    if (!sessionLifecycleActive) return false;
+    if (!inMainTurn) return true;
+    const activeTools = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : undefined;
+    const sessionHasTools = Array.isArray(activeTools) && activeTools.length > 0;
+    const callHasTools = extractPiTools(context).length > 0;
+    if (sessionHasTools && !callHasTools) return true;
+    const activeTurn = acpManager.getActiveTurn();
+    if (activeTurn) {
+      const messages = context.messages ?? [];
+      const matchesSuspended =
+        activeTurn.suspendedCalls.size > 0 &&
+        messages.some(
+          (m) => m.role === "toolResult" && activeTurn.suspendedCalls.has(m.toolCallId),
+        );
+      if (!matchesSuspended && !callHasTools) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const streamAcpOnly: StreamHandler = (model, context, options) => {
+    if (isOutOfBandHelperCall(context)) {
+      const cwd = acpManager.ui.context?.cwd;
+      const helperOptions: AntigravityStreamOptions = options?.reasoning
+        ? options
+        : { ...options, reasoning: "low" };
+      if (!helperBusy) {
+        helperBusy = true;
+        const s = streamAntigravityAcp(model, context, helperOptions, helperAcpManager, {
+          forceFreshSession: true,
+          cwd,
+        });
+        void s
+          .result()
+          .catch(() => {})
+          .finally(() => {
+            helperBusy = false;
+          });
+        return s;
+      }
+      const oneShot = new AcpSessionManager({ enablePiToolsBridge: false });
+      const s = streamAntigravityAcp(model, context, helperOptions, oneShot, { cwd });
+      void s
+        .result()
+        .catch(() => {})
+        .finally(() => {
+          void oneShot.shutdown();
+        });
+      return s;
+    }
+
     const liveCtx = acpManager.ui.context;
     const hasLiveEntries = typeof liveCtx?.sessionManager?.getEntries === "function";
     const inspected =
@@ -197,6 +254,8 @@ export default function (pi: ExtensionAPI): void {
   // Refresh the catalog from `agy models` on session start so newly enabled models
   // are available in both interactive and headless print modes.
   pi.on("session_start", async (_event, ctx) => {
+    sessionLifecycleActive = true;
+    inMainTurn = false;
     acpManager.ui.setContext(ctx);
     resumeSuppressed = false;
     persistedAcpSession = inspectPersistedAcpSession(ctx).persisted;
@@ -212,7 +271,20 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", (_event, ctx) => {
+    sessionLifecycleActive = true;
     acpManager.ui.setContext(ctx);
+  });
+
+  pi.on("turn_start", () => {
+    inMainTurn = true;
+  });
+
+  pi.on("turn_end", () => {
+    inMainTurn = false;
+  });
+
+  pi.on("agent_end", () => {
+    inMainTurn = false;
   });
 
   pi.on("model_select", async (event, ctx) => {
@@ -262,9 +334,12 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", async () => {
+    sessionLifecycleActive = false;
+    inMainTurn = false;
     persistedAcpSession = undefined;
     resumeSuppressed = true;
     await acpManager.shutdown();
+    await helperAcpManager.shutdown();
     await shutdownScopedAcpHelper();
   });
 
