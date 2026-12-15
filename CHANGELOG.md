@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file.
 
 - **ACP context usage reporting:** Handle `usage_update` frames and normalize cumulative multi-round `session/prompt` token totals (including built-in tool rounds) to live context occupancy while preserving raw per-turn cost calculation (#178).
 - **ACP mid-turn steering and cancellation race:** Resume suspended Pi MCP tool calls even when steered `user` messages follow `toolResult` (delivering the steering text in the tool response instead of cancelling the active turn), await `session/cancel` settlement with bounded retry on transient cancellation errors, and forward all consecutive trailing `user` messages on fresh turns (#175).
+- **ACP compaction reset and handoff limits:** Detect newer Pi `compaction` entries and in-place first-message rewrites so stale pre-compaction ACP sessions are reset instead of resumed, record turn sync state on dispatch, and raise `buildPriorContextHandoff` limits (`48k` total / `24k` per message) so compaction summaries are preserved intact.
 
 ## [0.17.0] - 2026-12-11
 
