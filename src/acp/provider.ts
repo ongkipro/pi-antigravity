@@ -668,9 +668,6 @@ export function streamAntigravityAcp(
           currentFirstMessageKey &&
           currentFirstMessageKey !== manager.syncedFirstMessage,
         );
-      if (historyRewritten) {
-        await manager.resetSession();
-      }
 
       setLastEndpoint("acp://agy");
       manager.setActiveTurnSignal(options?.signal);
@@ -681,6 +678,7 @@ export function streamAntigravityAcp(
         cwd: extra?.cwd,
         resumeSessionId: (historyRewritten || extra?.forceFreshSession) ? undefined : extra?.resumeSessionId,
         firstMessageKey: currentFirstMessageKey,
+        reset: historyRewritten,
         piTools,
         signal: options?.signal,
       });
