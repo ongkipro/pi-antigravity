@@ -274,7 +274,6 @@ export class AcpSessionManager {
 
   cancelActiveTurn(reason?: string): void {
     const turn = this.activeTurn;
-    this.activeTurn = undefined;
     if (turn) {
       if (turn.settledPromise) {
         const p: Promise<void> = turn.settledPromise
@@ -286,6 +285,11 @@ export class AcpSessionManager {
           });
         this.pendingCancellation = p;
       }
+      // The provider installs the bridge handler together with the active turn, so the
+      // handler present here belongs to `turn`. Clear it before releasing ownership:
+      // the turn's own cleanup is ownership-guarded and skips it once activeTurn is unset.
+      this.mcpBridge.setToolCallHandler(undefined);
+      this.activeTurn = undefined;
       turn.cancel(reason);
     }
     this.mcpBridge.rejectAllPending(new Error(reason || "Antigravity ACP turn cancelled"));
