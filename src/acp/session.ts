@@ -329,6 +329,10 @@ export class AcpSessionManager {
     return this.syncedFirstMessageKey;
   }
 
+  markFirstMessageSent(firstMessageKey: string | undefined): void {
+    this.syncedFirstMessageKey = firstMessageKey;
+  }
+
   markTurnSynced(userTurnCount: number, firstMessageKey?: string): void {
     this.syncedUserTurns = userTurnCount;
     this.syncedFirstMessageKey = firstMessageKey;
@@ -595,6 +599,7 @@ export class AcpSessionManager {
     this.unsubscribeUpdates?.();
     this.sessionId = undefined;
     this.syncedUserTurns = 0;
+    this.syncedFirstMessageKey = undefined;
 
     const client = this.clientFactory({
       ...this.clientOptions,
@@ -605,6 +610,7 @@ export class AcpSessionManager {
           this.cancelActiveTurn("Antigravity ACP process exited");
           this.sessionId = undefined;
           this.syncedUserTurns = 0;
+          this.syncedFirstMessageKey = undefined;
           this.updateStatusBadge();
         }
         this.clientOptions.onExit?.(info);
