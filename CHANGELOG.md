@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 - **ACP mid-turn steering and cancellation race:** Resume suspended Pi MCP tool calls even when steered `user` messages follow `toolResult` (delivering the steering text in the tool response instead of cancelling the active turn), await `session/cancel` settlement with bounded retry on transient cancellation errors, and forward all consecutive trailing `user` messages on fresh turns (#175).
 - **ACP compaction reset and handoff limits:** Detect newer Pi `compaction` and `branch_summary` entries, suppress stale session resume after explicit reset or tree navigation, record the first-message fingerprint on dispatch without inflating completed turn counts, and pin the oldest prior message (compaction summary) within raised `buildPriorContextHandoff` limits (`48k` total / `24k` per message).
 - **ACP out-of-band helper isolation:** Route background extension calls (such as session namers or post-turn classifiers that run outside a main turn or without tools while active tools are enabled) onto an isolated tool-bridge-free ACP session, and guard turn cleanup so a stale turn only clears the Pi tool bridge handler when it still owns the active turn.
+- **Stalled ACP prompt watchdog:** Cancel a stuck `agy acp` prompt and return a retryable provider error when no ACP update arrives for `ANTIGRAVITY_ACP_IDLE_TIMEOUT_MS` (default `300000` ms; `0` disables), instead of leaving the turn hanging indefinitely. The watchdog pauses while Pi executes bridged tool calls.
 
 ## [0.17.0] - 2026-12-11
 

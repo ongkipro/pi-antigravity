@@ -32,6 +32,8 @@ import {
   type IncomingPiToolCall,
   type McpToolCallResult,
 } from "./mcp-bridge.js";
+import { antigravityEnv, isRecord, sanitizeText } from "../utils/util.js";
+import type { IncomingPiToolCall, McpToolCallResult } from "./mcp-bridge.js";
 import type { AcpPromptBlock, AcpPromptUsage, AcpSessionUpdate } from "./protocol.js";
 import {
   isInternalPiMcpToolCall,
@@ -43,6 +45,17 @@ import {
 const MAX_HANDOFF_CHARS = 48_000;
 const MAX_HANDOFF_MSG_CHARS = 24_000;
 const TOOL_BATCH_COALESCE_MS = 35;
+const DEFAULT_ACP_IDLE_TIMEOUT_MS = 300_000;
+const MIN_ACP_IDLE_TIMEOUT_MS = 10;
+
+function getAcpIdleTimeoutMs(): number {
+  const raw = antigravityEnv("ACP_IDLE_TIMEOUT_MS");
+  if (raw === undefined || raw === "") return DEFAULT_ACP_IDLE_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_ACP_IDLE_TIMEOUT_MS;
+  if (parsed === 0) return 0;
+  return Math.max(MIN_ACP_IDLE_TIMEOUT_MS, Math.floor(parsed));
+}
 
 export function extractPiTools(context: Context): Tool[] {
   const getCurrentTools = (piAi as { getCurrentTools?: (messages: unknown) => Tool[] })
@@ -366,6 +379,46 @@ export function streamAntigravityAcp(
       | undefined;
     let streamFinished = false;
 
+    const idleTimeoutMs = getAcpIdleTimeoutMs();
+    let watchdogTarget: ActiveAcpTurnController | undefined;
+    let watchdogTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearWatchdogTimer = () => {
+      if (watchdogTimer) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = undefined;
+      }
+    };
+    const pauseIdleWatchdog = () => {
+      watchdogTarget = undefined;
+      clearWatchdogTimer();
+    };
+    const scheduleIdleWatchdog = () => {
+      clearWatchdogTimer();
+      if (idleTimeoutMs <= 0 || streamFinished || !watchdogTarget) return;
+      watchdogTimer = setTimeout(() => {
+        watchdogTimer = undefined;
+        if (streamFinished || !watchdogTarget) return;
+        const target = watchdogTarget;
+        watchdogTarget = undefined;
+        const reason = `Antigravity ACP stalled: no activity for ${idleTimeoutMs}ms`;
+        try {
+          target.cancel(reason);
+        } catch {
+          // The stream still fails below even if cancellation cleanup throws.
+        }
+        finishWithError(new Error(reason), false);
+      }, idleTimeoutMs);
+      watchdogTimer.unref?.();
+    };
+    const armIdleWatchdog = (controller: ActiveAcpTurnController) => {
+      watchdogTarget = controller;
+      scheduleIdleWatchdog();
+    };
+    const touchIdleWatchdog = () => {
+      if (watchdogTarget) scheduleIdleWatchdog();
+    };
+
     const closeActiveBlock = () => {
       if (!activeBlock) return;
       if (activeBlock.kind === "thinking") {
@@ -437,6 +490,7 @@ export function streamAntigravityAcp(
       if (streamFinished) return;
       streamFinished = true;
       turn.toolRounds += 1;
+      pauseIdleWatchdog();
       closeActiveBlock();
       turn.detachSink();
 
@@ -477,6 +531,7 @@ export function streamAntigravityAcp(
     ) => {
       if (streamFinished) return;
       streamFinished = true;
+      pauseIdleWatchdog();
       closeActiveBlock();
       applyAcpUsage(
         output,
@@ -513,6 +568,7 @@ export function streamAntigravityAcp(
     const finishWithError = (error: Error, aborted: boolean) => {
       if (streamFinished) return;
       streamFinished = true;
+      pauseIdleWatchdog();
       closeActiveBlock();
       const message = redactSecrets(error.message);
       output.stopReason = aborted ? "aborted" : StopReason.Error;
@@ -612,6 +668,7 @@ export function streamAntigravityAcp(
             pending.resolve(mcpRes);
           }
 
+          armIdleWatchdog(existingTurn);
           await waitPromise;
           return;
         }
@@ -755,6 +812,7 @@ export function streamAntigravityAcp(
         cancel: (reason?: string) => {
           cancelled = true;
           wakeCancelDelay?.();
+          pauseIdleWatchdog();
           const err = new Error(reason || "Antigravity ACP request aborted");
           for (const [id, pending] of suspendedCalls) {
             suspendedCalls.delete(id);
@@ -790,6 +848,7 @@ export function streamAntigravityAcp(
 
       const unsubUpdates = manager.onSessionUpdate((notification) => {
         if (notification.sessionId !== sessionId) return;
+        touchIdleWatchdog();
         const update: AcpSessionUpdate = notification.update;
         switch (update.sessionUpdate) {
           case "agent_thought_chunk": {
@@ -879,6 +938,7 @@ export function streamAntigravityAcp(
         onPromptDone: (result) => finishWithDone(result, userTurnCount, controller, currentFirstMessageKey),
         onPromptError: (err, aborted) => finishWithError(err, aborted),
       });
+      armIdleWatchdog(controller);
 
       // Record the first-message fingerprint on dispatch so an aborted first turn
       // still detects an in-place compaction rewrite without inflating syncedTurnCount.
