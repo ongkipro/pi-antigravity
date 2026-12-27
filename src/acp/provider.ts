@@ -26,14 +26,12 @@ import { StopReason } from "../types/enums.js";
 import type { AntigravityStreamOptions } from "../types/types.js";
 import { redactSecrets } from "../utils/security.js";
 import { cleanText } from "../utils/text.js";
-import { isRecord, sanitizeText } from "../utils/util.js";
+import { antigravityEnv, isRecord, sanitizeText } from "../utils/util.js";
 import {
   filterPiToolsForAcpBridge,
   type IncomingPiToolCall,
   type McpToolCallResult,
 } from "./mcp-bridge.js";
-import { antigravityEnv, isRecord, sanitizeText } from "../utils/util.js";
-import type { IncomingPiToolCall, McpToolCallResult } from "./mcp-bridge.js";
 import type { AcpPromptBlock, AcpPromptUsage, AcpSessionUpdate } from "./protocol.js";
 import {
   isInternalPiMcpToolCall,
@@ -403,7 +401,11 @@ export function streamAntigravityAcp(
         watchdogTarget = undefined;
         const reason = `Antigravity ACP stalled: no activity for ${idleTimeoutMs}ms`;
         try {
-          target.cancel(reason);
+          if (manager.getActiveTurn() === target) {
+            manager.cancelActiveTurn(reason);
+          } else {
+            target.cancel(reason);
+          }
         } catch {
           // The stream still fails below even if cancellation cleanup throws.
         }
@@ -619,6 +621,7 @@ export function streamAntigravityAcp(
           });
 
           const sink: ActiveAcpTurnSink = {
+            onActivity: touchIdleWatchdog,
             onThinking: appendThinking,
             onText: appendText,
             onToolBatch: (calls) => finishWithToolCalls(existingTurn, calls),
@@ -849,6 +852,7 @@ export function streamAntigravityAcp(
       const unsubUpdates = manager.onSessionUpdate((notification) => {
         if (notification.sessionId !== sessionId) return;
         touchIdleWatchdog();
+        currentSink?.onActivity?.();
         const update: AcpSessionUpdate = notification.update;
         switch (update.sessionUpdate) {
           case "agent_thought_chunk": {

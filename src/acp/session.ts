@@ -57,6 +57,7 @@ export type ActiveAcpTurnController = {
 };
 
 export type ActiveAcpTurnSink = {
+  onActivity?: () => void;
   onThinking: (delta: string) => void;
   onText: (delta: string) => void;
   onToolBatch: (calls: IncomingPiToolCall[]) => void;
@@ -301,6 +302,8 @@ export class AcpSessionManager {
 
   setLastContextUsed(used: number | undefined): void {
     this.lastKnownContextUsed = used;
+  }
+
   async waitForCancellation(timeoutMs = 4_000): Promise<void> {
     const pending = this.pendingCancellation;
     if (!pending) return;

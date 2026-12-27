@@ -682,6 +682,7 @@ process.stdin.on("data", (chunk) => {
 
   try {
     await handlers.get("session_start")?.({}, liveExtCtx);
+    await handlers.get("turn_start")?.({}, liveExtCtx);
 
     // Explicit `/antigravity.acp reset` suppresses resuming `s-old` even though `entries` still holds it.
     await commands.get("antigravity.acp")?.("reset", liveExtCtx);
@@ -708,6 +709,7 @@ process.stdin.on("data", (chunk) => {
     // After shutdown + fresh `session_start`, suppression is cleared and the latest persisted session resumes.
     await handlers.get("session_shutdown")?.({}, liveExtCtx);
     await handlers.get("session_start")?.({}, liveExtCtx);
+    await handlers.get("turn_start")?.({}, liveExtCtx);
     const afterRestartRes = await streamSimple(mockModel, samePromptCtx).result();
     const afterRestartText =
       afterRestartRes.content[0]?.type === "text" ? afterRestartRes.content[0].text : "";
@@ -1007,28 +1009,6 @@ try {
     assert.ok(promptTokens > overflowModel.contextWindow && promptTokens <= used, prompt);
     assert.equal(isContextOverflow(res, overflowModel.contextWindow), true, prompt);
   }
-
-  // Turn 3: mid-turn steering message appended right after `toolResult` resumes
-  // the active ACP turn and delivers steering text without cancelling (#175).
-  const steerTurn1Ctx: Context = {
-    tools: piTools,
-    messages: [
-      ...turn2Ctx.messages,
-      turn2Res,
-      { role: "user", content: "Read again with steering", timestamp: 3 },
-    ],
-  };
-  const steerTurn1Res = await streamAntigravityAcp(
-    mockModel,
-    steerTurn1Ctx,
-    undefined,
-    bridgeManager,
-  ).result();
-  const steerTc = steerTurn1Res.content.find((b) => b.type === "toolCall");
-  assert.ok(steerTc && steerTc.type === "toolCall");
-
-  const steerTurn2Res = await streamAntigravityAcp(
-    mockModel,
 
   // Mid-turn steering after a toolResult resumes the active ACP turn (#175).
   const steeringText = "Focus on dependencies only";
@@ -1386,6 +1366,7 @@ try {
   );
 } finally {
   await cancelRetryManager.shutdown();
+}
 
 // 6. cancelActiveTurn() clears the owned MCP tool-call handler without breaking
 //    the ownership guard for an overlapping newer turn.
